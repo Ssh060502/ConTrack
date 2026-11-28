@@ -1,9 +1,22 @@
 import unittest
 from types import SimpleNamespace
-from scripts.tools.rollout_profile import PhaseTimer,profile_rollout
+from scripts.tools.rollout_profile import PhaseTimer,profile_rollout,hook_reward_terms
 
 
 class ProfileTests(unittest.TestCase):
+    def test_term_hooks_preserve_values_params_order_and_restore(self):
+        def term(env,scale):return env*scale
+        config=SimpleNamespace(func=term,params={'scale':3},weight=2.)
+        manager=SimpleNamespace(active_terms=['contact_reward'],_term_cfgs=[config])
+        timer=PhaseTimer()
+        hook_reward_terms(timer,manager)
+        try:
+            self.assertEqual(config.func(4,**config.params),12)
+            self.assertEqual(config.weight,2.)
+            self.assertEqual(timer.report()['rewards.term/contact_reward']['calls'],1)
+        finally:timer.restore()
+        self.assertIs(config.func,term)
+
     def test_profile_runs_only_requested_steps_without_optimizer(self):
         import torch
         class Env:

@@ -53,6 +53,31 @@ class PhaseTimer:
                 for name,row in sorted(self.rows.items(),key=lambda item:-item[1]['exclusive_s'])}
 
 
+def hook_reward_terms(timer,manager):
+    """Wrap already-resolved callables, without rebuilding the reward manager."""
+    names=getattr(manager,'active_terms',None)
+    configs=getattr(manager,'_term_cfgs',None)
+    if names is None or configs is None or len(names)!=len(configs):
+        timer.unavailable['rewards.term']='Reward manager name/config mapping unavailable'
+        return
+    for name,config in zip(names,configs):
+        timer.hook(config,'func',f'rewards.term/{name}')
+
+
+def hook_contact_updates(timer,base):
+    for side,keys in getattr(base,'hand_contact_sensor_keys',{}).items():
+        for index,key in enumerate(keys):
+            sensor=base.scene[key]
+            prefix=f'contacts/{side}/{index}'
+            timer.hook(sensor,'_update_buffers_impl',prefix+'/update')
+            try:view=sensor.contact_physx_view
+            except (AttributeError,RuntimeError) as exc:
+                timer.unavailable[prefix+'/physx']=str(exc)
+                continue
+            for getter in ('get_net_contact_forces','get_contact_force_matrix','get_contact_data'):
+                timer.hook(view,getter,prefix+'/'+getter)
+
+
 def profile_rollout(env,actor,raw,reward_env,history_wrapper,steps,warmup,device):
     import torch
     actor.train()  # Match stochastic training actions; base remains frozen/eval.
@@ -81,6 +106,8 @@ def profile_rollout(env,actor,raw,reward_env,history_wrapper,steps,warmup,device
     if history_wrapper is not None:hooks.append((history_wrapper,'step','history.step'))
     try:
         for owner,attribute,name in hooks:timer.hook(owner,attribute,name)
+        hook_reward_terms(timer,base.reward_manager)
+        hook_contact_updates(timer,base)
         synchronize();start=time.perf_counter()
         with torch.inference_mode():
             for index in range(steps):
@@ -99,6 +126,7 @@ def profile_rollout(env,actor,raw,reward_env,history_wrapper,steps,warmup,device
                     notes=['Diagnostic only: no PPO update and no useful trained checkpoint.',
                            'CUDA synchronized at phase boundaries; this changes overlap and adds overhead.',
                            'Inclusive times are nested; do not sum them. Exclusive = inclusive minus measured children.',
+                           'Contact sensors update lazily: the first reward/observation reading them includes sensor update cost.',
                            'If reset has zero calls or is absent, this sample did not measure automatic reset cost.',
                            'A long physics.step includes waiting for GPU; it does not by itself prove GPU contention.',
                            'Use identical settings and comparable external load for throughput comparisons.'])
