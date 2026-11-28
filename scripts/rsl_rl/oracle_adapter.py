@@ -26,6 +26,8 @@ parser.add_argument('--context-source',choices=('oracle','state','random-history
 parser.add_argument('--history-checkpoint',help='Frozen history_best.pt; required with --context-source history')
 parser.add_argument('--encoder-seed',type=int,default=123,help='Isolated initialization seed for random-history')
 parser.add_argument('--context-dim',type=int,default=64,help='State-only zero padding; match the history latent dimension')
+parser.add_argument('--profile-steps',type=int,default=0,help='Diagnostic only: sample this many steps, print phase timings, no PPO training')
+parser.add_argument('--profile-warmup',type=int,default=4)
 parser.add_argument("--mode", choices=("train", "evaluate"), default="train")
 parser.add_argument("--session", default=None)
 parser.add_argument("--base_checkpoint", default=None)
@@ -50,6 +52,10 @@ parser.add_argument("--output_root", default="logs/oracle_adapter")
 parser.add_argument("--output-dir", help="Exact new output directory; must not already exist")
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
+if args.profile_steps < 0 or args.profile_warmup < 0:
+    parser.error('Profile steps/warmup must be nonnegative')
+if args.profile_steps and (args.mode!='train' or args.policy!='adapter' or args.video):
+    parser.error('Profiling requires train/adapter without video; no PPO updates will be made')
 
 profiles = {
     "mug": ("sharpa_mug_sweep/grab-s4_mug_pass_1-rby1a_sharpa-2026_10_14-03_57_03-sharpa_mug_sweep_trial", "model_1500.pt"),
@@ -295,6 +301,25 @@ def main():
         runner.adapter_info = {"runner_config":pristine, "metadata":metadata, "frozen_base_digest":before}
         print(f"[adapter] Trainable parameters: {sum(p.numel() for p in actor.parameters() if p.requires_grad)}", flush=True)
         print(f"[adapter] Outputs: {directory}", flush=True)
+        if args.profile_steps:
+            from scripts.tools.rollout_profile import profile_rollout
+            result=profile_rollout(env,actor,raw,reward_env,history_wrapper,
+                                   args.profile_steps,args.profile_warmup,device)
+            result.update(num_envs=args.num_envs,context_source=args.context_source,
+                          torch_threads=torch.get_num_threads(),device=str(device))
+            (directory/'rollout_profile.json').write_text(json.dumps(result,indent=2))
+            metadata['diagnostic_rollout_profile']=True
+            (directory/'run_metadata.json').write_text(json.dumps(metadata,indent=2))
+            for name,row in result['phases'].items():
+                print(f"[profile] {name}: calls={row['calls']} inclusive={row['inclusive_s']:.3f}s "
+                      f"exclusive={row['exclusive_s']:.3f}s mean={row['mean_ms']:.2f}ms",flush=True)
+            if runner.writer is not None:
+                runner.writer.flush();runner.writer.close()
+            if args.logger=='wandb':
+                import wandb
+                wandb.finish()
+            print(f'Finished. Outputs: {directory}',flush=True)
+            return
         if args.mode == "train":
             runner.learn(args.max_iterations, init_at_random_ep_len=False)
             if history_wrapper is not None:
