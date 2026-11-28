@@ -12,6 +12,21 @@ if AVAILABLE:
 
 @unittest.skipUnless(AVAILABLE, "Run in env_isaaclab with torch/tensordict")
 class DiagnosticTests(unittest.TestCase):
+    def test_batched_drain_masks_peaks_and_empty_groups(self):
+        env=SimpleNamespace(num_envs=4,device='cpu')
+        wrapper=OracleDiagnosticsWrapper(env,[(1.,2.),(3.,2.),(6.,2.)],[0,1,0,1],[],[])
+        wrapper.pending=[('sample',torch.tensor([1.,10.,3.,30.]),None),
+                         ('sample',torch.tensor([5.,20.,7.,40.]),torch.tensor([True,True,False,False])),
+                         ('correction_abs_peak',torch.tensor([.1,.2,.3,.4]),None)]
+        wrapper.completed=[(torch.tensor([0,1]),torch.tensor([[1.,2.,-.5,4.,240.],[3.,4.,-1.,8.,240.]]))]
+        result=wrapper.drain_diagnostics()
+        self.assertAlmostEqual(result['Oracle/mass1_friction2/sample'],3.)
+        self.assertAlmostEqual(result['Oracle/mass3_friction2/sample'],20.)
+        self.assertAlmostEqual(result['Oracle/mass1_friction2/correction_abs_peak'],.3)
+        self.assertEqual(result['Oracle/mass6_friction2/completed_episodes'],0)
+        self.assertNotIn('Oracle/mass6_friction2/sample',result)
+        self.assertEqual(wrapper.drain_diagnostics()['Oracle/mass1_friction2/completed_episodes'],0)
+
     def test_grouping_clipping_partial_returns_and_terminal_reset_exclusion(self):
         class Env:
             num_envs, device, num_actions, ref_len = 4, "cpu", 2, 10

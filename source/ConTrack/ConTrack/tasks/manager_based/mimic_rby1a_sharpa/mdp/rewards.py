@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import torch
 from isaaclab.utils.math import quat_apply_inverse
+from .contact_reward_math import contact_distance_per_hand
 
 QVEL_PENALTY_SIGMA = 1.0
 QACC_PENALTY_SIGMA = 50.0
@@ -342,21 +343,9 @@ def contact_distance_reward(env) -> torch.Tensor:
         side = "right" if bool(env.is_rhand[h]) else "left"
         ref_c = env.ref_hand_is_contact[idx][:, :, h]
         ref_p_local = env.ref_hand_contact_points[idx][:, :, h]
-        total = torch.zeros((env.num_envs,), dtype=torch.float32, device=env.device)
-        cnt = torch.zeros((env.num_envs,), dtype=torch.float32, device=env.device)
-        for i, key in enumerate(env.hand_contact_sensor_keys[side]):
-            pos_w_raw = env.scene[key].data.contact_pos_w[:, 0]
-            m_sim = torch.isfinite(pos_w_raw).all(dim=-1)
-            m = ref_c[:, :, i] & m_sim
-            pos_w = torch.nan_to_num(pos_w_raw, nan=0.0)
-            sim_local = quat_apply_inverse(obj_quat_w, pos_w - obj_pos_w)
-            diff = sim_local - ref_p_local[:, :, i]
-            err = torch.sum(diff * diff, dim=-1) * m.to(torch.float32)
-            c = m.sum(dim=-1).to(torch.float32)
-            total += torch.exp(
-                -(1.0 / (0.03 * 0.03)) * err.sum(dim=-1) / c.clamp(min=1)
-            ) * (c > 0)
-            cnt += (c > 0).to(torch.float32)
-        out.append(total / cnt.clamp(min=1) * (cnt > 0))
+        points_w = torch.stack([env.scene[key].data.contact_pos_w[:, 0]
+                                for key in env.hand_contact_sensor_keys[side]],dim=2)
+        out.append(contact_distance_per_hand(points_w,obj_pos_w,obj_quat_w,ref_c,
+                                             ref_p_local,quat_apply_inverse))
     return torch.mean(torch.stack(out, dim=-1), dim=-1).to(torch.float32)
 

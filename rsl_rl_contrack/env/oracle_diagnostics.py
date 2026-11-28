@@ -88,14 +88,29 @@ class OracleDiagnosticsWrapper:
     @torch.no_grad()
     def drain_diagnostics(self):
         result = {}
+        # Batch host transfers once per drain. Small per-condition GPU reductions
+        # and .item() calls otherwise serialize hundreds of tiny kernels.
+        labels_cpu = self.labels.cpu()
+        pending = []
+        if self.pending:
+            values_cpu = torch.stack([v for _, v, _ in self.pending]).cpu()
+            valid_cpu = torch.stack([torch.ones_like(self.labels,dtype=torch.bool) if mask is None else mask
+                                     for _, _, mask in self.pending]).cpu()
+            pending = [(key,values_cpu[i],valid_cpu[i]) for i,(key,_,_) in enumerate(self.pending)]
+        if self.completed:
+            finished_labels = torch.cat([labels for labels,_ in self.completed]).cpu()
+            finished_values = torch.cat([values for _,values in self.completed]).cpu()
+        else:
+            finished_labels = torch.empty(0,dtype=torch.long)
+            finished_values = torch.empty((0,5))
         for cid, (mass, friction) in enumerate(self.conditions):
             prefix = f"Oracle/mass{mass:g}_friction{friction:g}"
-            selected = self.labels == cid
+            selected = labels_cpu == cid
             accum = {}
-            for key, values, valid in self.pending:
-                mask = selected if valid is None else selected & valid
+            for key, values, valid in pending:
+                mask = selected & valid
                 if key not in accum:
-                    accum[key] = [torch.zeros((), device=self.device), torch.zeros((), device=self.device)]
+                    accum[key] = [torch.zeros(()), torch.zeros(())]
                 if key.endswith("_peak"):
                     accum[key][0] = torch.maximum(accum[key][0], values[mask].amax() if mask.any() else values.new_zeros(()))
                 else:
@@ -104,8 +119,7 @@ class OracleDiagnosticsWrapper:
             for key, (total, count) in accum.items():
                 if count.item():
                     result[f"{prefix}/{key}"] = total.item() if key.endswith("_peak") else (total/count).item()
-            finished = [values[labels == cid] for labels, values in self.completed]
-            finished = torch.cat(finished) if finished else self.episode_sums[:0]
+            finished = finished_values[finished_labels == cid]
             result[f"{prefix}/completed_episodes"] = len(finished)
             if len(finished):
                 for i, key in enumerate(("task_return", "style_return", "penalty_return", "environment_return", "episode_steps")):
