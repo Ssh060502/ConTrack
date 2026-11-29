@@ -127,12 +127,19 @@ class ConsMimicRewardWrapper(VecEnv):
             - ``"rs"``: torch.Tensor, shape=(num_envs,), dtype=float32
             - ``"rp"``: torch.Tensor, shape=(num_envs,), dtype=float32
         """
+        checking = os.environ.get("CONTRACK_CHECK_REWARDS") == "1"
+        if checking:
+            from scripts.tools.finite_diagnostics import require_finite, check_reward_state
+            require_finite("before_step/actions", actions)
+            check_reward_state(self.isaac_env, "before_step")
         obs, rewards, dones, extras = self.env.step(actions)
+        if checking:
+            check_reward_state(self.isaac_env, "after_step")
         dt = float(self.isaac_env.step_dt)
         step_reward = self.isaac_env.reward_manager._step_reward
         # Opt-in: locate invalid simulator rewards before PPO can consume them.
         # Never replace invalid values or alter the reward objective.
-        if os.environ.get("CONTRACK_CHECK_REWARDS") == "1":
+        if checking:
             invalid = ~torch.isfinite(step_reward)
             if invalid.any().item():
                 locations = invalid.nonzero().detach().cpu().tolist()
