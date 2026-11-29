@@ -48,6 +48,32 @@ def context_args(method, checkpoint, latent_dim=64, encoder_seed=123):
     return result
 
 
+def validate_history_checkpoint(checkpoint, latent_dim):
+    """Inspect CPU checkpoint metadata without importing torch in the launcher.
+
+    The training process still loads and validates its own Encoder. Keeping this
+    preflight isolated avoids inheriting import-time environment changes from
+    torch or checkpoint dependencies into the simulator subprocess.
+    """
+    code = '''import json, sys, torch
+saved = torch.load(sys.argv[1], map_location="cpu", weights_only=False)
+print(json.dumps(dict(latent_dim=saved["architecture"]["latent_dim"],
+                     tool=saved["config"]["tool"],
+                     robot=saved["data_schema"].get("robot", "rby1a"))))
+'''
+    environment = os.environ.copy()
+    environment['CUDA_VISIBLE_DEVICES'] = '-1'
+    result = subprocess.run([sys.executable, '-c', code, str(checkpoint)],
+                            env=environment, capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise ValueError(f'Encoder preflight failed: {result.stderr.strip()}')
+    metadata = json.loads(result.stdout.strip().splitlines()[-1])
+    if metadata['latent_dim'] != latent_dim:
+        raise ValueError('--latent-dim must match Encoder latent_dim; A/B/C dimensions must match')
+    if metadata['tool'] != 'waterbottle' or metadata['robot'] != 'rby1a':
+        raise ValueError('Use an RBY1A waterbottle Encoder')
+
+
 def execute(command, directory, environment):
     print('COMMAND:', json.dumps(command), flush=True)
     with Path(str(directory)+'.log').open('x', encoding='utf-8') as log:
@@ -152,12 +178,10 @@ def main():
         if any(m in args.methods for m in ('history','random-history')) and not checkpoint:
             parser.error('B/C require --history-checkpoint')
         if checkpoint and not args.dry_run:
-            import torch
-            saved=torch.load(checkpoint,map_location='cpu',weights_only=False)
-            if saved['architecture']['latent_dim']!=args.latent_dim:
-                parser.error('--latent-dim must match Encoder latent_dim; A/B/C dimensions must match')
-            if saved['config']['tool']!='waterbottle' or saved['data_schema'].get('robot','rby1a')!='rby1a':
-                parser.error('Use an RBY1A waterbottle Encoder')
+            try:
+                validate_history_checkpoint(checkpoint, args.latent_dim)
+            except (ValueError, subprocess.TimeoutExpired) as exc:
+                parser.error(str(exc))
         settings=dict(history_checkpoint=checkpoint,encoder_seed=args.encoder_seed,latent_dim=args.latent_dim)
         trained=None
     else:

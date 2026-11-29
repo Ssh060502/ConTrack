@@ -4,6 +4,9 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import os
+import subprocess
+import sys
 from unittest.mock import patch
 from scripts.run_waterbottle_study import context_args,parse_conditions
 from scripts import run_waterbottle_study as study
@@ -11,6 +14,26 @@ from scripts.tools.score_waterbottle_study import summarize
 
 
 class StudyTests(unittest.TestCase):
+    def test_encoder_preflight_isolated_and_checks_metadata(self):
+        response = subprocess.CompletedProcess([], 0,
+            stdout=json.dumps(dict(latent_dim=64, tool='waterbottle', robot='rby1a')), stderr='')
+        previous = os.environ.get('CUDA_VISIBLE_DEVICES')
+        with patch.object(study.subprocess, 'run', return_value=response) as run:
+            study.validate_history_checkpoint('encoder.pt', 64)
+            args, kwargs = run.call_args
+            self.assertEqual(args[0][:2], [sys.executable, '-c'])
+            self.assertEqual(kwargs['env']['CUDA_VISIBLE_DEVICES'], '-1')
+            self.assertEqual(os.environ.get('CUDA_VISIBLE_DEVICES'), previous)
+            with self.assertRaisesRegex(ValueError, 'latent-dim'):
+                study.validate_history_checkpoint('encoder.pt', 32)
+            response.stdout = json.dumps(dict(latent_dim=64, tool='hammer', robot='crx'))
+            with self.assertRaisesRegex(ValueError, 'RBY1A waterbottle'):
+                study.validate_history_checkpoint('encoder.pt', 64)
+            response.returncode = 1
+            response.stderr = 'bad checkpoint'
+            with self.assertRaisesRegex(ValueError, 'bad checkpoint'):
+                study.validate_history_checkpoint('encoder.pt', 64)
+
     def test_logger_forwarded_to_child(self):
         with patch('sys.argv', ['study', 'train', '--methods', 'state',
                                 '--logger', 'tensorboard', '--dry-run']), \
