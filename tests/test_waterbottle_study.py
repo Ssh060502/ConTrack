@@ -11,6 +11,14 @@ from scripts.tools.score_waterbottle_study import summarize
 
 
 class StudyTests(unittest.TestCase):
+    def test_logger_forwarded_to_child(self):
+        with patch('sys.argv', ['study', 'train', '--methods', 'state',
+                                '--logger', 'tensorboard', '--dry-run']), \
+             patch('sys.stdout', new_callable=io.StringIO) as output:
+            study.main()
+        command = json.loads(output.getvalue())[0]['command']
+        self.assertEqual(command[command.index('--logger')+1], 'tensorboard')
+
     def test_manual_success_is_not_inferred_from_missing_labels(self):
         rows=[dict(method='state',condition='3:2',episode=str(i),outcome=label)
               for i,label in enumerate(('completed','dropped',''))]

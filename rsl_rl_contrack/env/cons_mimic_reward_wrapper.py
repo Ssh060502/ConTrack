@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import torch
 
 from rsl_rl_contrack.env import VecEnv
@@ -129,6 +130,19 @@ class ConsMimicRewardWrapper(VecEnv):
         obs, rewards, dones, extras = self.env.step(actions)
         dt = float(self.isaac_env.step_dt)
         step_reward = self.isaac_env.reward_manager._step_reward
+        # Opt-in: locate invalid simulator rewards before PPO can consume them.
+        # Never replace invalid values or alter the reward objective.
+        if os.environ.get("CONTRACK_CHECK_REWARDS") == "1":
+            invalid = ~torch.isfinite(step_reward)
+            if invalid.any().item():
+                locations = invalid.nonzero().detach().cpu().tolist()
+                names = self.isaac_env.reward_manager._term_names
+                details = [(int(e), names[int(t)]) for e, t in locations[:20]]
+                raise RuntimeError(
+                    f"Non-finite reward terms before PPO: {details}; "
+                    f"invalid entries={len(locations)}; "
+                    "pairs are (environment_id, reward_name)."
+                )
         rg = dt * step_reward[:, self.rg_ids].sum(dim=1)
         rp = dt * step_reward[:, self.rp_ids].sum(dim=1)
         rs = dt * step_reward[:, self.rs_ids].sum(dim=1)

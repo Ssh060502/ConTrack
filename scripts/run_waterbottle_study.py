@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 METHODS = ('state', 'random-history', 'history', 'oracle')
 DEFAULT_INPUTS = [str(REPO/'outputs/physics_validation'/name) for name in (
-    'waterbottle_collect_default_20261117_151415_orjsZQ',
+    'waterbottle_collect_log-only_mass1.0_frictionoriginal_20261117_195959_JHfAG7',
     'waterbottle_collect_log-only_mass6.0_frictionoriginal_20261117_192239_SLlWLK',
     'waterbottle_collect_log-only_mass1.0_friction0.5_20261117_200322_KNPxIb',
     'waterbottle_collect_log-only_mass1.0_friction1.0_20261117_192522_dWFdod')]
@@ -104,6 +104,7 @@ def main():
         p.add_argument('--methods',nargs='+',choices=METHODS if mode=='train' else ('base',*METHODS),
                        default=list(METHODS) if mode=='train' else ['base',*METHODS])
         p.add_argument('--gpu',type=int,default=0)
+        p.add_argument('--logger',choices=('wandb','tensorboard'),default='wandb')
         p.add_argument('--seed',type=int,default=42)
         p.add_argument('--conditions',default='1:2,3:2,1:0.7')
         p.add_argument('--session');p.add_argument('--data');p.add_argument('--base-checkpoint')
@@ -185,7 +186,7 @@ def main():
             command=[sys.executable,'-X','faulthandler','-u',str(REPO/'scripts/rsl_rl/oracle_adapter.py'),
                      '--robot','rby1a','--tool','waterbottle','--mode',args.mode,'--device','cuda:0','--headless',
                      '--seed',str(args.seed),'--conditions',condition,'--output-dir',str(directory),
-                     '--project','ConTrack-waterbottle-study']
+                     '--project','ConTrack-waterbottle-study','--logger',args.logger]
             command+=context_args(method,settings['history_checkpoint'],settings['latent_dim'],settings['encoder_seed'])
             for key in ('session','data','base_checkpoint'):
                 if getattr(args,key):command+=['--'+key,getattr(args,key)]
