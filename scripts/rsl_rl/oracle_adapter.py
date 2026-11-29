@@ -301,6 +301,11 @@ def main():
         runner.adapter_info = {"runner_config":pristine, "metadata":metadata, "frozen_base_digest":before}
         print(f"[adapter] Trainable parameters: {sum(p.numel() for p in actor.parameters() if p.requires_grad)}", flush=True)
         print(f"[adapter] Outputs: {directory}", flush=True)
+        physics_trace = None
+        if os.environ.get('CONTRACK_TRACE_PHYSICS') == '1':
+            from scripts.tools.training_physics_trace import TrainingPhysicsTrace
+            physics_trace = TrainingPhysicsTrace(raw.unwrapped, directory/'physics_trace')
+            physics_trace.install()
         if args.profile_steps:
             from scripts.tools.rollout_profile import profile_rollout
             result=profile_rollout(env,actor,raw,reward_env,history_wrapper,
@@ -357,6 +362,8 @@ def main():
             (directory / "failure.txt").write_text(traceback.format_exc())
         raise
     finally:
+        if 'physics_trace' in locals() and physics_trace is not None:
+            physics_trace.close()
         raw.close()
 
 
